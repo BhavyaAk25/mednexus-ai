@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowRight, ArrowUpRight, ChevronRight, LoaderCircle, Search, X } from "lucide-react";
 import { recordDate } from "../lib/dates";
 import { scenarios } from "../lib/scenarios";
-import type { Answer, CaseRecord, Fact, Patient, Role, Scenario, Source } from "../lib/types";
+import type { HistorySelection } from "../lib/history";
+import type { Answer, CaseRecord, Fact, Patient, ReviewIssue, ReviewQueueItem, Role, Scenario, Source } from "../lib/types";
+import PatientHistory from "./PatientHistory";
+import ReviewItems, { CompareSources, SourceCitation } from "./ReviewItems";
 import { requestJson } from "../lib/client";
 import { ChartIcon } from "./ChartIcon";
 import { WorkspaceGlyph, type WorkspaceGlyphName } from "./WorkspaceGlyph";
@@ -23,7 +26,10 @@ const sourceIcons: Record<Source["format"], WorkspaceGlyphName> = {
 
 function SourceDialog({ source, highlight, onClose }: { source: Source; highlight?: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    dialog.current?.showModal();
+    if (highlight) dialog.current?.querySelector(".highlighted-fact")?.scrollIntoView({ block: "nearest" });
+  }, [highlight]);
   const original = `/api/sources/${source.id}`;
   return <dialog ref={dialog} className="source-dialog" aria-labelledby="source-title"
     onClose={onClose} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
@@ -52,11 +58,13 @@ function SourceDialog({ source, highlight, onClose }: { source: Source; highligh
 }
 
 export default function WorkspaceCase({
-  patient, role, requestedSource, clearRequestedSource,
+  patient, role, requestedSource, initialIssue, onQueueChange, clearRequestedSource,
 }: {
   patient: Patient;
   role: Role;
   requestedSource?: string;
+  initialIssue?: string;
+  onQueueChange: (queue: ReviewQueueItem[]) => void;
   clearRequestedSource: () => void;
 }) {
   const [record, setRecord] = useState<(CaseRecord & { answer: Answer }) | null>(null);
@@ -66,9 +74,10 @@ export default function WorkspaceCase({
   const [scenario, setScenario] = useState<Scenario>("overview");
   const [question, setQuestion] = useState("");
   const [selectedSource, setSource] = useState<{ document: Source; fact?: string } | null>(null);
+  const [comparison, setComparison] = useState<ReviewIssue | null>(null);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"review" | "answer" | null>(null);
+  const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -89,32 +98,37 @@ export default function WorkspaceCase({
     if (document) setSource({ document, fact: fact.id });
   }
 
-  async function update(action: "review" | "answer") {
+  function openPassage(id: string) {
+    const fact = sourceMap.get(id.split(".")[0])?.facts.find(item => item.id === id);
+    if (fact) openFact(fact);
+  }
+
+  async function runBrief(prompt = question, focus = scenario, history?: HistorySelection) {
     if (busy) return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy(action);
+    setBusy(true);
     setError("");
     try {
-      if (action === "review") {
-        const data = await requestJson<{ reviewed: boolean }>("/api/records", {
-          method: "POST", signal: controller.signal,
-          body: JSON.stringify({ id: patient.id, action, value: !record?.reviewed }),
-        });
-        setRecord(current => current && ({ ...current, reviewed: data.reviewed }));
-      } else {
-        const data = await requestJson<Answer>("/api/records", {
-          method: "POST", signal: controller.signal,
-          body: JSON.stringify({ id: patient.id, action: "summarize", scenario, question }),
-        });
-        setAnswer(data);
-        setHasGenerated(true);
-      }
+      const data = await requestJson<Answer>("/api/records", {
+        method: "POST", signal: controller.signal,
+        body: JSON.stringify({ id: patient.id, action: "summarize", scenario: focus, question: prompt, history }),
+      });
+      setAnswer(data);
+      setHasGenerated(true);
     } catch (err) { if (!controller.signal.aborted) setError((err as Error).message); }
-    finally { if (!controller.signal.aborted) setBusy(null); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
-  const discrepancyCount = record?.answer.flags.length ?? 0;
+  function generateTask(prompt: string, focus: Scenario, history?: HistorySelection) {
+    setQuestion(prompt);
+    setScenario(focus);
+    void runBrief(prompt, focus, history);
+    document.getElementById("brief-title")?.scrollIntoView({ block: "nearest" });
+  }
+
+  const openIssues = record?.issues.filter(issue => issue.status !== "resolved").length ?? 0;
+  const chartStatus = !record?.issues.length ? "No flagged items" : openIssues ? `${openIssues} open review item${openIssues === 1 ? "" : "s"}` : "Review items resolved";
   return <article className="case-view" aria-labelledby="patient-name">
     <div className="breadcrumb"><span>Patient records</span><ChevronRight size={13} /><span className="meta-label">{patient.id}</span></div>
     <header className="patient-header">
@@ -122,17 +136,13 @@ export default function WorkspaceCase({
         <PatientAvatar patient={patient} large />
         <div><h1 id="patient-name">{patient.name}</h1><p>{patient.age} years <span>·</span> {patient.clinic}</p></div>
       </div>
-      <div className="case-actions">
-        {record?.reviewed ? <span className="verification-status is-verified" role="status"><WorkspaceGlyph name="verified" size={16} /> Verified in this browser</span> :
-          <span className="verification-status" role="status"><WorkspaceGlyph name="pending" size={16} /> Verification pending</span>}
-        {role === "clinician" && record && <button className={`button ${record.reviewed ? "button-outline" : "button-green"} review-button`} onClick={() => update("review")} disabled={!!busy}>
-          {busy === "review" ? <LoaderCircle size={15} className="spinner" /> : <ChartIcon name={record.reviewed ? "undo" : "confirm"} size={16} />} {record.reviewed ? "Undo verification" : "Mark verified"}
-        </button>}
-      </div>
+      {record && <div className="case-actions"><span className={`verification-status${openIssues ? " has-open" : ""}`} role="status">
+        <WorkspaceGlyph name={openIssues ? "pending" : "verified"} size={16} /> {chartStatus}
+      </span></div>}
     </header>
     <div className="visit-band">
       <div><span className="meta-label">REVIEW REASON</span><strong>{patient.reason}</strong></div>
-      <div><span className="meta-label">REVIEW DATE</span><strong>{recordDate(patient.visit)}</strong></div>
+      <div><span className="meta-label">{patient.cohort ? "LAST RECORD" : "REVIEW DATE"}</span><strong>{recordDate(patient.visit)}</strong></div>
       <div><span className="meta-label">SOURCE RECORDS</span><strong>{record ? sources.length : "…"}</strong></div>
     </div>
 
@@ -147,28 +157,39 @@ export default function WorkspaceCase({
     {!record && !error && <p className="loading-state" role="status"><LoaderCircle size={18} className="spinner" /> Loading patient records…</p>}
 
     {record && answer && tab === "Summary" && <>
+      <section className="review-task" aria-label="Suggested review">
+        <span className="task-mark"><WorkspaceGlyph name="brief" size={30} /></span>
+        <div><p className="meta-label">SUGGESTED REVIEW</p><h2>{record.task.title}</h2><p>{record.task.question}</p></div>
+        {!record.history && <button type="button" className="button button-green" disabled={busy} onClick={() => generateTask(record.task.question, record.task.scenario)}>Prepare brief <ArrowRight size={16} /></button>}
+      </section>
+      {record.history && <PatientHistory history={record.history} task={record.task} open={openPassage} busy={busy}
+        generate={(prompt, selection) => generateTask(prompt, selection.events === "medications" ? "medications" : "results", selection)} />}
       <section className="analysis-form" aria-label="Generate an evidence brief">
-        <form onSubmit={event => { event.preventDefault(); void update("answer"); }}>
+        <form onSubmit={event => { event.preventDefault(); void runBrief(); }}>
           <label><span>Review focus</span>
             <select value={scenario} onChange={event => setScenario(event.target.value as Scenario)} disabled={!!busy}>
               {Object.entries(scenarios).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
             </select>
           </label>
           <label className="question-field"><span>Ask about this chart <small>Fictional data only</small></span>
-            <span className="question-input"><Search size={16} /><input value={question} maxLength={240} onChange={event => setQuestion(event.target.value)} placeholder="e.g. What was the latest potassium result?" disabled={!!busy} /></span>
+            <span className="question-input"><Search size={16} /><textarea rows={2} value={question} maxLength={240} onChange={event => setQuestion(event.target.value)} placeholder="Ask what changed or what needs follow-up" disabled={busy} /></span>
           </label>
-          <button className="button button-green" type="submit" disabled={!!busy}>{busy === "answer" ? <><LoaderCircle size={15} className="spinner" /> Reviewing…</> : <>Generate brief <ArrowRight size={16} /></>}</button>
+          <button className="button button-green" type="submit" disabled={busy}>{busy ? <><LoaderCircle size={15} className="spinner" /> Reviewing…</> : <>Generate brief <ArrowRight size={16} /></>}</button>
         </form>
       </section>
-      <div className="summary-grid">
-        <section className="panel evidence-panel" aria-labelledby="brief-title" aria-busy={busy === "answer"}>
+      <div className={`summary-grid${record.issues.length ? "" : " summary-grid-single"}`}>
+        <section className="panel evidence-panel" aria-labelledby="brief-title" aria-busy={busy}>
           <div className="panel-heading"><div className="panel-icon"><WorkspaceGlyph name="brief" size={30} /></div><div><h2 id="brief-title">Visit brief</h2>
-            <p>{hasGenerated ? `${answer.generation}${answer.model ? " · " + answer.model : ""} · ${answer.retrieval} · ${answer.latency >= 1000 ? (answer.latency / 1000).toFixed(1) + " s" : answer.latency + " ms"}` : "Chart overview · Source excerpts"}</p></div></div>
-          {!answer.findings.length && <p className="panel-empty">No matching passages were retrieved. Try a medication, result, or follow-up mentioned in the chart.</p>}
+            <p>{hasGenerated ? `${answer.generation}${answer.claims?.length ? " synthesis" : ""} · ${answer.latency >= 1000 ? (answer.latency / 1000).toFixed(1) + " s" : answer.latency + " ms"}` : "Chart overview · Source excerpts"}</p></div></div>
+          {!answer.findings.length && <p className="panel-empty">The retrieved evidence did not answer this question. Try a documented medication, result, or visit.</p>}
           <ul className="evidence-list">
-            {answer.findings.map(fact => <li key={fact.id}>
+            {answer.claims ? answer.claims.map(claim => <li key={claim.text}>
+              <div className="fact-kind">{claim.section}</div><div><p>{claim.text}</p>
+                <div className="flag-citations">{claim.ids.map(id => answer.findings.find(fact => fact.id === id)).map(fact => fact && <SourceCitation key={fact.id} fact={fact} openFact={openFact} />)}</div>
+              </div>
+            </li>) : answer.findings.map(fact => <li key={fact.id}>
               <div className="fact-kind">{fact.kind}</div>
-              <div><p>{fact.text}</p><button className="citation" onClick={() => openFact(fact)} aria-label={`Open source ${fact.documentId} for ${fact.kind}: ${fact.text}`}><ChartIcon name="brief" size={13} /> {fact.documentId} <ArrowUpRight size={11} /></button></div>
+              <div><p>{fact.text}</p><SourceCitation fact={fact} openFact={openFact} /></div>
             </li>)}
           </ul>
           {hasGenerated && answer.contextIds.length > 0 && <details className="context-detail">
@@ -180,17 +201,11 @@ export default function WorkspaceCase({
           </details>}
           <p className="panel-foot"><WorkspaceGlyph name="verified" size={16} /> Verify against the original records.</p>
         </section>
-        <section className="panel flags-panel" aria-labelledby="flags-title">
-          <div className="panel-heading"><div className="panel-icon panel-icon-rust"><WorkspaceGlyph name="review" size={30} /></div><div>
-            <h2 id="flags-title">Needs review</h2><p>{hasGenerated ? `${answer.flags.length} in this brief` : `${discrepancyCount} in the chart`}</p>
-          </div></div>
-          {!answer.flags.length && <p className="panel-empty">No items flagged.</p>}
-          {answer.flags.map((flag, index) => <article className={`flag flag-${flag.severity}`} key={`${flag.title}-${index}`}>
-            <p className="meta-label">{flag.severity === "conflict" ? "MEDICATION DISCREPANCY" : "DOCUMENTATION GAP"}</p>
-            <h3>{flag.title}</h3><p>{flag.detail}</p>
-            <div className="flag-citations">{flag.facts.map(fact => <button className="citation" key={fact.id} onClick={() => openFact(fact)}><ChartIcon name="brief" size={13} /> {fact.documentId} <ArrowUpRight size={11} /></button>)}</div>
-          </article>)}
-        </section>
+        <ReviewItems patientId={patient.id} role={role} issues={record.issues} initialIssue={initialIssue} openFact={openFact} compare={setComparison}
+          onUpdate={(issue, queue) => {
+            setRecord(current => current && ({ ...current, issues: current.issues.map(item => item.id === issue.id ? issue : item) }));
+            onQueueChange(queue);
+          }} />
       </div>
     </>}
 
@@ -218,5 +233,6 @@ export default function WorkspaceCase({
       {sources.length > visibleDocuments && <button className="button button-outline" onClick={() => setVisibleDocuments(visibleDocuments + 20)}>Show more sources</button>}
     </section>}
     {source && <SourceDialog key={source.document.id} source={source.document} highlight={source.fact} onClose={() => { setSource(null); clearRequestedSource(); }} />}
+    {comparison && <CompareSources issue={comparison} sources={sources} onClose={() => setComparison(null)} />}
   </article>;
 }

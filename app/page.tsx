@@ -5,9 +5,9 @@ import Campus from "../components/Campus";
 import { WorkflowIllustration } from "../components/WorkflowIllustration";
 
 const workflow = [
-  { title: "Find the record", copy: "Browse the clinic’s intake notes and referrals.", step: "find", href: "/campus/clinic" },
-  { title: "Compare the evidence", copy: "See the two recorded doses flagged in Eleanor’s chart.", step: "compare", href: "/workspace?case=MN-1042" },
-  { title: "Verify the brief", copy: "Open the original cardiology letter behind the finding.", step: "verify", href: "/workspace?case=MN-1042&source=EH-02" },
+  { title: "Find the source", copy: "Follow a lab result from the campus to Marcus’s chart.", step: "find", href: "/workspace?case=MN-1086&source=MB-02" },
+  { title: "Compare the evidence", copy: "See the different directions recorded in Eleanor’s chart.", step: "compare", href: "/workspace?case=MN-1042" },
+  { title: "Hand off a review", copy: "Prepare a cited note for the discrepancies in Priya’s chart.", step: "verify", href: "/workspace?case=MN-1135" },
 ] as const;
 
 export default function Home() {
@@ -27,7 +27,7 @@ export default function Home() {
         <div className="hero shell">
           <div className="hero-content">
             <h1 id="hero-title">Every record.<br /><span>One clear view.</span></h1>
-            <p>Review patient records in one chart. Trace each finding to its source.</p>
+            <p>Review patient records in one chart. Trace findings to their sources and hand off what needs attention.</p>
             <div className="hero-actions">
               <Link href="/workspace" className="button button-green">Open the workspace <ArrowRight size={18} /></Link>
               <a href="#workflow" className="button button-green">See how it works <ArrowDown size={18} /></a>
@@ -40,7 +40,10 @@ export default function Home() {
         <div className="workflow shell">
           <div className="workflow-title">
             <h2 id="workflow-title">The review workflow</h2>
-            <Link href="/workspace?view=evaluation" className="text-link">View the evaluation <ArrowUpRight size={15} /></Link>
+            <div className="workflow-jumps">
+              <Link href="/workspace?case=SN-0014" className="text-link">Explore patient histories <ArrowUpRight size={15} /></Link>
+              <Link href="/workspace?view=evaluation" className="text-link">View the evaluation <ArrowUpRight size={15} /></Link>
+            </div>
           </div>
           <ul className="workflow-grid">
             {workflow.map(({ title, copy, step, href }) => <li key={step}>

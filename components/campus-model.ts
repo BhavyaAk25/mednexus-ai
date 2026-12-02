@@ -222,14 +222,105 @@ export function buildCampus(scene: T.Scene) {
   const ambulance = vehicle("#f3e9d1", true);
   const taxi = vehicle("#b39861");
   const shuttle = vehicle("#839c87");
-  const people = Array.from({ length: 7 }, (_, i) => {
+  function pedestrian(i: number) {
     const person = new T.Group();
     world.add(person);
     shape(i % 3 === 0 ? p.red : i % 2 === 0 ? p.glass : p.ivory, 0, 0.13, 0, 0.105, 0.16, 0.095, cylinder, 0, person);
     shape("#766853", 0, 0.238, 0, 0.075, 0.08, 0.075, tree, 0, person);
     for (const x of [-0.028, 0.028]) shape(p.deep, x, 0.04, 0, 0.035, 0.09, 0.048, block, 0, person);
     return person;
+  }
+  const people = Array.from({ length: 7 }, (_, i) => pedestrian(i));
+  const palette = [...materials.values()].map(material => {
+    const normal = material.color.clone();
+    const gray = new T.Color().setScalar(normal.r * .22 + normal.g * .63 + normal.b * .15);
+    const worn = normal.clone().lerp(gray, .73).multiplyScalar(.68);
+    return { material, normal, worn };
   });
+  const traffic = Array.from({ length: 18 }, (_, i) => ({
+    group: vehicle(["#b78c57", "#e3d6b7", "#5b7166", "#87432e", "#bec5b3"][i % 5], i === 0),
+    lane: Math.floor(i / 6),
+    place: i % 6,
+    arrival: .025 + (i % 6) * .059 + Math.floor(i / 6) * .025,
+  }));
+  const entrances = [[-3.72, 3.59], [-3.56, -.57], [3.15, 3.02], [3.17, -2.03]] as const;
+  const arrivals = Array.from({ length: 36 }, (_, i) => {
+    const entrance = i % entrances.length;
+    const [x, z] = entrances[entrance];
+    const spot = Math.floor(i / entrances.length);
+    return {
+      group: pedestrian(i + 7), x, z, spot,
+      direction: entrance < 2 ? -1 : 1,
+      arrival: .04 + spot * .059 + entrance * .022,
+    };
+  });
+  const disorder = new T.Group();
+  world.add(disorder);
+  const stacks = [[-.96, 3.35], [1.89, 3.35], [-3.12, 3.56], [-2.69, -.56], [4.47, -1.84], [4.49, 3.72]];
+  const looseRecords = stacks.flatMap(([x, z], stack) => Array.from({ length: 6 }, (_, layer) => {
+    const folder = new T.Group();
+    disorder.add(folder);
+    const turn = (random() - .5) * 1.5;
+    const px = x + (random() - .5) * (layer > 3 ? .75 : .22);
+    const pz = z + (random() - .5) * (layer > 3 ? .5 : .18);
+    const py = .16 + (layer > 3 ? .008 : layer * .035);
+    shape(layer % 3 ? "#dac5a2" : "#a44f37", 0, 0, 0, .29, .025, .21, block, 0, folder);
+    shape("#f1e5c9", .012, .017, -.015, .22, .008, .18, block, 0, folder);
+    return { folder, px, py, pz, turn, arrival: .27 + layer * .069 + stack * .029 };
+  }));
+  const wear = new T.Group();
+  disorder.add(wear);
+  for (const [x, z, angle] of [[-4.8, 4.87, .8], [-2.07, 4.13, -.3], [.1, 2.9, 1.2], [2.36, 5.43, .45], [5.62, 2.06, 1.2], [4.14, -1.78, -.4]]) {
+    for (let i = 0; i < 5; i++) {
+      const split = angle + (i % 2 ? .53 : -.42);
+      shape("#3d382f", x + i * .11 * Math.cos(angle), .148, z + i * .11 * Math.sin(angle), .17, .007, .024, block, -split, wear, false);
+    }
+  }
+  for (const [x, z, h] of [[-3.44, -2.88, hospitalRoof], [-4.55, -1.72, hospitalRoof], [3.94, 1.71, labRoof], [2.53, 2.43, labRoof]]) {
+    for (let i = 0; i < 6; i++) shape(i % 2 ? "#695648" : "#7a604a", x + (random() - .5) * .71, h - .044, z + (random() - .5) * .54,
+      .16 + random() * .19, .014, .12 + random() * .22, block, random() * .4, wear, false);
+  }
+  for (const [x, y, z] of [[-4.88, 2.71, -.833], [-3.49, 3.19, -.833], [-2.43, 2.08, -.833], [-4.7, 1.17, 3.232], [2.42, .98, 2.909], [4.18, 1.74, 2.91], [2.17, 1.86, -2.30]]) {
+    for (let vein = 0; vein < 4; vein++) shape(vein % 2 ? "#82735e" : "#706354",
+      x + vein * .041, y - random() * .16, z, .04 + random() * .035, .17 + random() * .25, .014, block, 0, wear, false);
+  }
+  for (let index = 0; index < 13; index++) {
+    shape(index % 2 ? "#8d6253" : "#917b5f", -5.8 + random() * 11.3, .166, 5.39 + random() * .32, .1 + random() * .2, .022, .12, block, random(), wear, false);
+  }
+
+  function pressure(progress: number) {
+    const decay = T.MathUtils.smoothstep(progress, .5, 1);
+    for (const { material, normal, worn } of palette) material.color.lerpColors(normal, worn, decay);
+    traffic.forEach(({ group, lane, place, arrival }) => {
+      group.visible = progress > arrival;
+      if (!group.visible) return;
+      const t = T.MathUtils.smoothstep(progress, arrival, Math.min(.88, arrival + .29));
+      if (lane === 0) group.position.set(T.MathUtils.lerp(-6.65, -.82 - place * .88, t), .11, 4.83);
+      if (lane === 1) group.position.set(T.MathUtils.lerp(6.65, .83 + place * .88, t), .11, 4.27);
+      if (lane === 2) group.position.set(.29, .11, T.MathUtils.lerp(5.86, -2.85 + place * .98, t));
+      group.rotation.y = lane === 0 ? Math.PI / 2 : lane === 1 ? -Math.PI / 2 : Math.PI;
+    });
+    arrivals.forEach(({ group, x, z, spot, direction, arrival }, index) => {
+      group.visible = progress > arrival;
+      if (!group.visible) return;
+      const t = T.MathUtils.smoothstep(progress, arrival, arrival + .30);
+      const offset = spot * .235 + .12;
+      const walking = Math.sin(progress * 85 + index) * .025 * (1 - t);
+      group.position.set(x + direction * (offset + (1 - t) * .93), .137 + Math.abs(walking), z + (spot % 2) * .21 + (1 - t) * .25);
+      group.rotation.y = direction * Math.PI / 2 + walking;
+    });
+    looseRecords.forEach(({ folder, px, py, pz, turn, arrival }) => {
+      folder.visible = progress > arrival;
+      if (!folder.visible) return;
+      const t = T.MathUtils.smoothstep(progress, arrival, arrival + .105);
+      folder.position.set(px - (1 - t) * .24, py + (1 - t) * .7, pz);
+      folder.rotation.set((1 - t) * .5, turn * (.5 + t * .5), (1 - t) * -.5);
+    });
+    disorder.visible = progress > .27;
+    wear.visible = progress >= .68;
+    wear.scale.y = .98 + .02 * decay;
+    [ambulance, taxi, shuttle].forEach((car, index) => { car.visible = progress < [.54, .19, .29][index]; });
+  }
   function move(time: number) {
     ambulance.position.set(0.29, 0.11, 5.78 - ((time * 0.63 + 3.3) % 11.75));
     ambulance.rotation.y = Math.PI;
@@ -246,5 +337,6 @@ export function buildCampus(scene: T.Scene) {
     });
   }
   move(0);
-  return { world, move };
+  pressure(0);
+  return { move, pressure };
 }

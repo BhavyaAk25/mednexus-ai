@@ -4,6 +4,7 @@ import {
 } from "three";
 import type { BufferGeometry, Material, Texture } from "three";
 import { buildCampus } from "./campus-model";
+import { campusPressureDuration } from "../lib/campus";
 
 const motionDuration = 4600;
 const cameraWidth = 20.1;
@@ -20,7 +21,8 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   renderer.toneMappingExposure = 1.08;
 
   const scene = new Scene();
-  scene.add(new HemisphereLight("#fff0d7", "#546551", 1.68));
+  const ambient = new HemisphereLight("#fff0d7", "#546551", 1.68);
+  scene.add(ambient);
   const sun = new DirectionalLight("#fff1d7", 3.34);
   sun.position.set(-6, 13, 8);
   sun.castShadow = true;
@@ -33,7 +35,7 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   const fill = new DirectionalLight("#c3d7c0", 0.36);
   fill.position.set(9, 6, -5);
   scene.add(fill);
-  const { move } = buildCampus(scene);
+  const { move, pressure } = buildCampus(scene);
   const shadow = new Mesh(new PlaneGeometry(34, 34), new ShadowMaterial({ color: "#101916", opacity: 0.38 }));
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.65;
@@ -49,6 +51,9 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   let previousTime = 0;
   let sceneTime = 0;
   let shown = false;
+  let pressureStart: number | undefined;
+  let staticPressure = false;
+  let lastPaint = 0;
 
   function resize() {
     const { width, height } = figure.getBoundingClientRect();
@@ -68,12 +73,23 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   }
 
   function draw(now: number) {
-    const time = Math.min(now, startTime + motionDuration);
-    sceneTime += (time - previousTime) * 0.00165;
+    const elevated = pressureStart !== undefined;
+    if (elevated && now - lastPaint < 27) {
+      raf = requestAnimationFrame(draw);
+      return;
+    }
+    lastPaint = now;
+    const progress = pressureStart === undefined ? 0 : staticPressure ? 1 : Math.min(1, (now - pressureStart) / campusPressureDuration);
+    const time = elevated ? now : Math.min(now, startTime + motionDuration);
+    const pace = elevated ? 1.85 * Math.max(0, 1 - progress * 1.16) : 1;
+    sceneTime += Math.max(0, Math.min(time - previousTime, 100)) * .00165 * pace;
     previousTime = time;
     move(sceneTime);
+    pressure(progress);
+    sun.intensity = 3.34 - .98 * progress;
+    ambient.intensity = 1.68 - .34 * progress;
     renderer.render(scene, camera);
-    if (now - startTime < motionDuration) raf = requestAnimationFrame(draw);
+    if (elevated ? progress < 1 : now - startTime < motionDuration) raf = requestAnimationFrame(draw);
     else raf = 0;
   }
 
@@ -84,13 +100,16 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   }
 
   function start() {
-    if (shown || document.hidden || context!.isContextLost()) return;
+    if (document.hidden || context!.isContextLost()) return;
+    if (pressureStart !== undefined) { play(); return; }
+    if (shown) return;
     shown = true;
     play();
   }
 
   function replay(event: PointerEvent) {
-    if (event.pointerType === "mouse" || event.pointerType === "pen") play();
+    if (pressureStart === undefined && !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+        (event.pointerType === "mouse" || event.pointerType === "pen")) play();
   }
 
   function onContextLost() {
@@ -108,6 +127,24 @@ export function mountCampusScene(canvas: HTMLCanvasElement, figure: HTMLElement)
   return {
     start,
     stop,
+    setPressure(since?: number, reducedMotion = false) {
+      stop();
+      pressureStart = since;
+      staticPressure = reducedMotion;
+      previousTime = performance.now();
+      lastPaint = 0;
+      if (since === undefined) {
+        pressure(0);
+        sun.intensity = 3.34;
+        ambient.intensity = 1.68;
+        renderer.render(scene, camera);
+        if (!reducedMotion) play();
+      } else if (reducedMotion) {
+        draw(performance.now());
+      } else {
+        play();
+      }
+    },
     dispose() {
       stop();
       observer.disconnect();

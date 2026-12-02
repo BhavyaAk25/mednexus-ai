@@ -50,6 +50,9 @@ export default async function DepartmentPage({ params }: Props) {
               </Link>
             </li>)}
           </ul>
+          <Link className="text-link department-continue" href={{ pathname: "/workspace", query: { case: department.review.patient } }}>
+            {department.review.name} <ArrowUpRight size={15} />
+          </Link>
         </section>
       </section>
       <nav className="department-nav" aria-label="Campus buildings">

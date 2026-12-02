@@ -6,9 +6,10 @@ import type { Fact, FactKind, Patient, Role, Source } from "./types";
 type DocumentRow = Omit<Source, "facts">;
 type FactRow = Omit<Fact, "medicine" | "value"> & { medicine: string | null; value: string | null };
 
+export const walkthroughPatients = fixtures.map(patient => patient.id);
 const assignments: Record<Role, string[]> = {
-  clinician: [...fixtures.map(patient => patient.id), ...synthea.map(patient => patient.id)],
-  coordinator: ["MN-1042", "MN-1086"],
+  clinician: [...walkthroughPatients, ...synthea.map(patient => patient.id)],
+  coordinator: walkthroughPatients,
 };
 
 function createStore() {

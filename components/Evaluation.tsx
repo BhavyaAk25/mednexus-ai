@@ -6,7 +6,7 @@ import { ArrowDownToLine, Check, ChevronDown, ChevronRight, LoaderCircle, Play }
 import { requestJson } from "../lib/client";
 import { ChartIcon } from "./ChartIcon";
 import { WorkspaceGlyph } from "./WorkspaceGlyph";
-import type { ModelProvider, ProcessingMode, Role } from "../lib/types";
+import type { BenchmarkSuite, ModelProvider, ProcessingMode, Role } from "../lib/types";
 import type { evaluate } from "../lib/evaluation";
 
 type Report = Awaited<ReturnType<typeof evaluate>>;
@@ -60,8 +60,8 @@ function tally(scores: Score[]) {
 
 export default function Evaluation({ role, providers }: { role: Role; providers: ModelProvider[] }) {
   const [report, setReport] = useState<Report | null>(null);
-  const [suite, setSuite] = useState<"walkthrough" | "synthea">(role === "clinician" ? "synthea" : "walkthrough");
-  const [mode, setMode] = useState<ProcessingMode>("retrieval");
+  const [suite, setSuite] = useState<BenchmarkSuite>(role === "clinician" ? "synthesis" : "walkthrough");
+  const [mode, setMode] = useState<ProcessingMode>(providers[0] ?? "retrieval");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [label, setLabel] = useState("");
@@ -78,7 +78,7 @@ export default function Evaluation({ role, providers }: { role: Role; providers:
         method: "POST", signal: controller.signal, body: JSON.stringify({ action: "evaluate", mode, suite }),
       });
       setReport(data);
-      const scores = data.rows.flatMap(row => [row.baseline, row.rag]);
+      const scores = data.rows.flatMap(row => data.suite === "synthesis" ? [row.rag] : [row.baseline, row.rag]);
       const generations = scores.filter(score => score.generation !== "Evidence extract");
       setLabel(mode === "retrieval" ? "Evidence-extraction run" : generations.length === scores.length
         ? `${generations[0]?.generation} · ${generations[0]?.model}`
@@ -99,24 +99,25 @@ export default function Evaluation({ role, providers }: { role: Role; providers:
 
   const before = tally(report?.rows.map(row => row.baseline) || []);
   const after = tally(report?.rows.map(row => row.rag) || []);
+  const matched = report?.suite === "synthesis";
   const measures = [
-    { label: "Critical fact recall", base: percent(before.criticalFound, before.criticalTotal), rag: percent(after.criticalFound, after.criticalTotal), sample: `${after.criticalFound}/${after.criticalTotal} expected facts`, target: "Pilot target ≥99%" },
-    { label: "Citation accuracy", base: percent(before.correctCitations, before.citations), rag: percent(after.correctCitations, after.citations), sample: `${after.correctCitations}/${after.citations} source links`, target: "Pilot target ≥95%" },
-    { label: "Medication discrepancies", base: percent(before.conflictsFound, before.conflictsTotal), rag: percent(after.conflictsFound, after.conflictsTotal), sample: `${after.conflictsFound}/${after.conflictsTotal} seeded conflicts`, target: after.conflictsTotal ? "Pilot target ≥90%" : "Measured in walkthrough cases" },
+    { label: "Critical fact coverage", base: percent(before.criticalFound, before.criticalTotal), rag: percent(after.criticalFound, after.criticalTotal), sample: `${after.criticalFound}/${after.criticalTotal} expected facts`, target: "Counts expected passage IDs" },
+    { label: "Citation integrity", base: percent(before.correctCitations, before.citations), rag: percent(after.correctCitations, after.citations), sample: `${after.correctCitations}/${after.citations} source links`, target: "Checks passage text and source IDs" },
+    { label: "Medication discrepancies", base: percent(before.conflictsFound, before.conflictsTotal), rag: percent(after.conflictsFound, after.conflictsTotal), sample: `${after.conflictsFound}/${after.conflictsTotal} seeded conflicts`, target: "Rule-based flags" },
     { label: "Mean processing latency", base: duration(Math.round(before.latency / (report?.rows.length || 1))), rag: duration(Math.round(after.latency / (report?.rows.length || 1))), sample: "Server time per case", target: "Measured separately from review time" },
   ];
 
   return <article className="eval-view">
     <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><span>Evaluation lab</span></div>
     <header className="eval-intro"><h1>Evaluation lab</h1>
-      <p>Compare a single record with retrieval across the chart.</p>
+      <p>Inspect evidence coverage and compare extracted records with AI synthesis.</p>
     </header>
     <section className="panel eval-controls" aria-label="Benchmark controls">
-      <div className="eval-control-heading"><span className="panel-icon"><WorkspaceGlyph name="benchmark" size={30} /></span><div><h2>Run the benchmark</h2><p>{suite === "synthea" ? "6 held-out Synthea lab questions" : role === "clinician" ? "3 walkthrough cases · 2 seeded medication conflicts" : "2 assigned walkthrough cases"}</p></div></div>
+      <div className="eval-control-heading"><span className="panel-icon"><WorkspaceGlyph name="benchmark" size={30} /></span><div><h2>Run the benchmark</h2><p>{suite === "synthesis" ? "Six multi-record questions with matched evidence" : suite === "synthea" ? "Six dated Synthea lab lookups" : "Three walkthrough cases with seeded review items"}</p></div></div>
       <div className="eval-actions">
         {role === "clinician" && <SelectField id="benchmark-suite" label="Benchmark" value={suite} disabled={running}
-          options={[{ value: "synthea", label: "Synthea holdout" }, { value: "walkthrough", label: "Walkthrough cases" }]}
-          onChange={value => { setSuite(value as typeof suite); setReport(null); }} />}
+          options={[{ value: "synthesis", label: "Multi-record synthesis" }, { value: "synthea", label: "Dated lab lookups" }, { value: "walkthrough", label: "Walkthrough cases" }]}
+          onChange={value => { setSuite(value as BenchmarkSuite); setReport(null); }} />}
         <SelectField id="processing-mode" label="Processing mode" value={mode} disabled={running}
           options={modes.map(({ value, label }) => value !== "retrieval" && !providers.includes(value)
             ? { value, label: label + " · Key needed", disabled: true }
@@ -134,18 +135,23 @@ export default function Evaluation({ role, providers }: { role: Role; providers:
       <div className="metric-grid">
         {measures.map(measure => <section className="panel metric" key={measure.label}><h3>{measure.label}</h3>
           <div><strong>{measure.rag}</strong><span>{measure.sample}</span></div>
-          <p>Baseline {measure.base}</p><small>{measure.target}</small>
+          <p>{matched ? "Same-evidence extract" : "Baseline"} {measure.base}</p><small>{measure.target}</small>
         </section>)}
       </div>
       <section className="panel eval-details">
         <div className="panel-heading"><span className="panel-icon"><ChartIcon name="evaluation" size={22} /></span><div><h2>Case results</h2></div></div>
-        {report.rows.map(row => <details key={row.id} className="eval-case">
+        {report.rows.map(row => <details key={`${row.id}:${row.title}`} className="eval-case">
           <summary><span><strong>{row.title}</strong><small className="meta-label">{row.id}</small></span><span>{row.baseline.criticalFound}/{row.baseline.criticalTotal} → {row.rag.criticalFound}/{row.rag.criticalTotal} facts</span><ChevronRight size={17} /></summary>
           <div className="eval-case-body">
-            {([["Baseline", row.baseline], ["With retrieval", row.rag]] as const).map(([method, score]) => <div key={method}>
+            {([[matched ? "Same-evidence extract" : "Baseline", row.baseline], [matched ? "Selected mode" : "With retrieval", row.rag]] as const).map(([method, score]) => <div key={method}>
               <h3>{method}</h3><p>{score.generation}{method !== "Baseline" ? ` · ${score.retrieval}` : " · First document"} · {duration(score.latency)}</p>
               <p>Citations {score.correctCitations}/{score.citations} · Conflicts {score.conflictsFound}/{score.conflictsTotal} · Unsupported {score.unsupported} · False flags {score.falseFlags}</p>
               <p className="meta-label evidence-identifiers">{score.evidence.join(" · ") || "No evidence"} </p>
+              {matched && <>
+                <p>Missed {score.missed.length} expected passages · {score.rejectedClaims} model claims rejected</p>
+                {!!score.missed.length && <p className="evidence-identifiers">{score.missed.join(" · ")}</p>}
+                {score.claims.map(claim => <blockquote key={claim.text} className="eval-claim"><p>{claim.text}</p><p className="evidence-identifiers">{claim.ids.join(" · ")}</p></blockquote>)}
+              </>}
             </div>)}
             {row.question && <p className="expected-cases">{row.question}</p>}
             <p className="expected-cases">Gold critical facts <span className="meta-label">{row.expected.join(" · ")}</span></p>
@@ -154,8 +160,8 @@ export default function Evaluation({ role, providers }: { role: Role; providers:
       </section>
     </>}
     <section className="evaluation-method">
-      <div><ChartIcon name="verify" size={18} /><div><h3>How it was scored</h3><p>Recall counts expected facts. Citation accuracy matches excerpts to their sources. Conflict detection checks the expected medication record pairs.</p></div></div>
-      <div><ChartIcon name="timeline" size={18} /><div><h3>How to interpret the results</h3><p>Timing covers server processing. The 50% staff review-time target and clinician usability still need a human study.</p></div></div>
+      <div><ChartIcon name="verify" size={18} /><div><h3>How it was scored</h3><p>Coverage counts expected passage IDs. Citation checks match excerpts to their sources. Review model prose against the linked evidence.</p></div></div>
+      <div><ChartIcon name="timeline" size={18} /><div><h3>How to interpret the results</h3><p>Timing covers server processing. Clinician review time and usability need a human study.</p></div></div>
     </section>
   </article>;
 }

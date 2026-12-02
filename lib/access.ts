@@ -1,9 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import type { Role } from "./types";
+import type { IssueState, Role } from "./types";
 
 const sessionName = "mednexus_demo";
-const reviewName = "mednexus_review";
 const globalSession = globalThis as typeof globalThis & { mednexusLocalSecret?: string };
 
 function sign(value: string) {
@@ -48,16 +47,14 @@ function options(maxAge: number) {
   return { httpOnly: true, sameSite: "lax" as const, secure: !!process.env.VERCEL, maxAge, path: "/" };
 }
 
-export async function reviewed(role: Role, patient: string, update?: boolean) {
+export async function issueState(patient: string, id: string, update?: IssueState): Promise<IssueState> {
   const jar = await cookies();
-  const list = decode<Record<string, boolean>>(jar.get(reviewName)?.value) || {};
-  const key = `${role}:${patient}`;
-  if (update !== undefined) {
-    if (update) list[key] = true;
-    else delete list[key];
-    jar.set(reviewName, encode(list), options(30 * 86400));
+  const key = `mednexus_issue_${patient}_${id.replaceAll(".", "_")}`;
+  if (update) {
+    jar.set(key, encode(update), options(30 * 86400));
+    return update;
   }
-  return !!list[key];
+  return decode<IssueState>(jar.get(key)?.value) ?? { status: "open", events: [] };
 }
 
 export function sameOrigin(request: Request) {

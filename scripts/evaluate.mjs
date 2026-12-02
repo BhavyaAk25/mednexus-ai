@@ -1,6 +1,6 @@
 const base = process.env.MEDNEXUS_URL || "http://localhost:3000";
 const mode = process.argv.find(arg => arg.startsWith("--mode="))?.slice(7) ?? "retrieval";
-const suite = process.argv.includes("--walkthrough") ? "walkthrough" : "synthea";
+const suite = process.argv.includes("--synthesis") ? "synthesis" : process.argv.includes("--walkthrough") ? "walkthrough" : "synthea";
 if (!["retrieval","groq","gemini"].includes(mode)) throw new Error("Use --mode=retrieval, groq or gemini.");
 const options = { method: "POST", headers: { "Content-Type": "application/json" } };
 const session = await fetch(new URL("/api/session", base), {

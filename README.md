@@ -1,10 +1,18 @@
 # MedNexus AI
 
-MedNexus AI is a course prototype for reviewing scattered outpatient records. It brings synthetic notes, labs, medication lists, and scanned intake forms into a patient timeline and a source-linked visit brief. The chart flags documented conflicts for clinician verification.
+MedNexus AI is a course prototype for reviewing scattered outpatient records. It connects fictional notes, labs, and medication lists to a cited brief and a review handoff. The clinician can record an outcome on each documentation gap or discrepancy.
 
 ## Try the workflow
 
-[Open the public demo](https://mednexus-chart.vercel.app). Select **Workspace → Enter as clinician → Walkthrough**, then choose **Eleanor Hayes** to compare the two sources with different medication directions. Choose **Synthea** in the patient sidebar to browse the imported cohort. Open **Evaluation lab** for either the walkthrough cases or six held-out Synthea lab questions. The care coordinator role sees two assigned walkthrough cases.
+[Open the tested Vercel preview](https://mednexus-7sdmd7kai-bhavya-s-projects-c5d9835c.vercel.app) using your Vercel account.
+
+1. On the homepage, use **MedNexus off** to run the ten-second campus sequence. Use **Restore** when it ends.
+2. Enter the workspace as **care coordinator**. Open a review item for Eleanor, Marcus, or Priya. Compare the sources, prepare a handoff, and send it to the clinician’s inbox.
+3. Use **Switch role** in the same browser. As clinician, open the handoff and record a resolution or mark it **Awaiting confirmation**. Each issue still links to its evidence.
+4. Open **Patient histories** as clinician. SN-0014 shows four A1c readings across 2023–2026 and links to the medication entries recorded on the latest result date. Select a trend point to see the underlying passage.
+5. Run **Multi-record synthesis** in **Evaluation lab** to compare a cited AI brief with evidence extraction on the same candidate passages.
+
+The course handoff is scoped to one browser. Signed cookies keep review items and their recent history across role switching and reloads.
 
 ## Run locally
 
@@ -26,15 +34,15 @@ Create a key in [GroqCloud](https://console.groq.com/keys) or [Google AI Studio]
 | `GROQ_API_KEY` | `openai/gpt-oss-20b` |
 | `GEMINI_API_KEY` | `gemini-3.1-flash-lite` |
 
-Set each key in the gitignored `.env.local` for local testing, or as a Secret in the project's Vercel environment. Optional `GROQ_MODEL` and `GEMINI_MODEL` overrides are in `.env.example`. The brief tries Groq first, then Gemini if Groq fails, then ranked excerpts if neither provider is available. Evaluation uses the selected provider alone and reports any excerpt fallback. Use only fictional content in the app. Server routes keep the keys private. See [Groq rate limits](https://console.groq.com/docs/rate-limits) and [Gemini pricing](https://aistudio.google.com/docs/pricing).
+Set each key in the gitignored `.env.local` for local testing, or as a Secret in the project's Vercel environment. Optional `GROQ_MODEL` and `GEMINI_MODEL` overrides are in `.env.example`. The brief and handoff draft try Groq first, then Gemini, then excerpts. Evaluation runs the selected provider and reports which answers used the fallback. Use fictional content in the app. Server routes keep the keys private. See [Groq rate limits](https://console.groq.com/docs/rate-limits) and [Gemini pricing](https://aistudio.google.com/docs/pricing).
 
 ## Data and evaluation
 
 - The authored walkthrough contains 3 fictional charts, 10 sources and 27 indexed passages. `data/cases.json` defines those charts, and `data/originals/` contains the generated files.
 - The official [Synthea sample](https://synthetichealth.github.io/downloads.html) is labeled 100 patients. The imported snapshot contains 112 unique patient IDs in 18 CSV files. The app indexes 104,326 passages from encounters, conditions, medications, observations and allergies across those patients. Direct identifiers, addresses and billing fields are excluded from the app bundle. The unmodified archive is downloaded separately and ignored by Git and Vercel.
-- `data/synthea-manifest.json` records the upstream download, SHA-256 and table counts. `data/synthea.json` contains the normalized cohort, grouped by chart, table and year. Its source downloads are generated excerpts in CSV. The six holdout questions and expected passage IDs are recorded in `data/synthea-benchmark.json`.
-- SQLite FTS5 ranks passages within the authorized chart. The server can ask the configured provider to select passage IDs in structured JSON, then checks the IDs and renders cited excerpts. Conflict and missing-document flags use explicit rules. Available passages are displayed as evidence extracts if inference is unavailable.
-- The benchmark compares the oldest document with retrieved passages from the same chart. The cohort suite tests lab value retrieval. The walkthrough suite tests seeded medication conflicts. Both report critical fact recall, citation accuracy and latency. The evaluation labels any provider runs that fall back to evidence extraction.
+- `data/synthea-manifest.json` records the upstream download, SHA-256 and table counts. `data/synthea.json` contains the normalized text, grouped by chart, table and year. `data/synthea-history.json` stores structured numeric lab series, medication entries, and visits linked to the same passage IDs. Imported sources can be downloaded as CSV.
+- SQLite FTS5 ranks passages within the selected chart. For multi-year questions the server can retrieve an explicit lab series and records on the relevant dates. Hosted models write short claims with cited passage IDs. The server rejects unknown citations and numeric values absent from the cited evidence. Conflict and missing-document flags use explicit rules.
+- The synthesis suite compares source excerpts with generated claims on the same evidence. It reports expected passage coverage, rejected claims, and processing time. Inspect the generated prose alongside its sources to assess whether each claim is supported. The dated lab and walkthrough suites retain a single-document baseline.
 
 Reproduce the normalized dataset from the source archive:
 
@@ -53,6 +61,8 @@ npm run check
 npm run build
 npm run evaluate
 npm run evaluate -- --walkthrough
+npm run evaluate -- --synthesis --mode=groq
+npm run evaluate -- --synthesis --mode=gemini
 npm run evaluate -- --mode=groq
 npm run evaluate -- --mode=gemini
 ```
