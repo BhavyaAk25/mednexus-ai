@@ -4,7 +4,7 @@ MedNexus AI is a course prototype for reviewing scattered outpatient records. It
 
 ## Try the workflow
 
-[Open the tested Vercel preview](https://mednexus-7sdmd7kai-bhavya-s-projects-c5d9835c.vercel.app) using your Vercel account.
+[Open the public MedNexus demo](https://mednexus-chart.vercel.app).
 
 1. On the homepage, use **MedNexus off** to run the ten-second campus sequence. Use **Restore** when it ends.
 2. Enter the workspace as **care coordinator**. Open a review item for Eleanor, Marcus, or Priya. Compare the sources, prepare a handoff, and send it to the clinician’s inbox.
